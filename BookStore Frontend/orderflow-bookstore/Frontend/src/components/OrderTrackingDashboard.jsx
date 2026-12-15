@@ -20,6 +20,7 @@ import LoadingSpinner from './LoadingSpinner';
 import ObserverStatus from './ObserverStatus';
 import OrderSummary from './OrderSummary';
 import PipelineTimeline from './PipelineTimeline';
+import PendingOrderActions from './PendingOrderActions';
 import StatusBadge from './StatusBadge';
 
 const PIPELINE_STEPS = [
@@ -486,6 +487,19 @@ export default function OrderTrackingDashboard({ initialOrderId = '' }) {
 
       {effectiveOrder && pipelineSummary ? (
         <div className="cf-stack">
+          {String(effectiveOrder.paymentStatus || '').toUpperCase() === 'PENDING' ? (
+            <section className="cf-card" aria-label="Pending payment actions">
+              <h2 className="cf-section-title">This order is awaiting payment</h2>
+              <p className="cf-section-desc">
+                Resume the existing checkout or cancel the pending transaction. Payment completion is verified by the backend.
+              </p>
+              <PendingOrderActions
+                order={effectiveOrder}
+                onUpdated={() => fetchOrderSnapshot(effectiveOrder.orderId, { silent: true })}
+              />
+            </section>
+          ) : null}
+
           {/* Fail-Fast / Completion Status Banner */}
           {pipelineSummary.hasFailure ? (
             <div className="cf-alert cf-alert-error" role="alert" style={{ marginBottom: 0 }}>

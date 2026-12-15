@@ -73,7 +73,7 @@ public class Order {
     @Transient
     private final Set<Long> missingBookIds = new HashSet<>();
 
-    @Transient
+    @Column(name = "payment_link", columnDefinition = "TEXT")
     private String paymentLink;
 
     @Transient

@@ -6,7 +6,7 @@ The backend loads payment settings from an untracked `stacks/Backend/.env` file 
 
 The application defaults to MySQL at `localhost:3306`, database `order_pipeline`, and user `root`. Set `DB_PASSWORD` in the IntelliJ run configuration; the password default is intentionally blank and must not be added to `application.yml`. For the Docker Compose database, set `DB_USERNAME=order_app` and `DB_PASSWORD=order_app` instead. Hibernate validates the schema at startup rather than silently creating a different schema.
 
-For an existing local MySQL server, execute `../Database/init/01-schema.sql` using an account allowed to initialize the schema, then set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the IntelliJ run configuration. The SQL script does not create a MySQL login.
+For an existing local MySQL server, execute `../Database/init/01-schema.sql` using an account allowed to initialize the schema, then apply `../Database/migrations/02-fapshi-payment.sql` and `../Database/migrations/03-pending-order-recovery.sql` in order. Set `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` in the IntelliJ run configuration. The SQL scripts do not create a MySQL login.
 
 Expected pipeline failures are caught and recorded as a `FAILED` order inside the order transaction. This lets the failed-stage audit record and failed order status commit together; infrastructure/database errors still abort the transaction.
 
@@ -36,6 +36,20 @@ The callback status or browser redirect alone is never treated as proof of
 payment. After checkout returns, the frontend rechecks pending orders through
 `POST /api/orders/{orderId}/reconcile-payment`; temporary provider errors leave
 the order pending and are retried.
+
+The customer storefront checks `GET /api/orders/pending` for pending payments.
+The response includes `hasPendingTransactions`, paginated results (50 by
+default, up to 100 per page), and only an order summary. `POST
+/api/orders/{orderId}/resume-checkout` restores a persisted
+checkout link or safely recovers/replaces a lost Fapshi link. Cancellation uses
+`POST /api/orders/{orderId}/cancel-pending`, which expires the Fapshi payment
+link before marking the order `FAILED`; unverified or still-active provider
+transactions remain pending.
+
+Customer authentication is currently simulated in the browser and is not
+verified by the backend. The pending-order endpoints follow the existing public
+order API access model and must not be exposed as an authenticated customer
+boundary in production until server-side customer authentication is added.
 
 The customer storefront in
 `BookStore Frontend/orderflow-bookstore/Frontend` runs on port `5174` and

@@ -23,6 +23,27 @@ export async function reconcilePayment(orderId) {
   return response.data;
 }
 
+export async function fetchPendingOrders(page = 0, size = 50) {
+  const response = await axiosClient.get('/api/orders/pending', {
+    params: { page, size },
+  });
+  return response.data;
+}
+
+export async function resumePendingOrder(orderId) {
+  const response = await axiosClient.post(
+    `/api/orders/${encodeURIComponent(orderId)}/resume-checkout`
+  );
+  return response.data;
+}
+
+export async function cancelPendingOrder(orderId) {
+  const response = await axiosClient.post(
+    `/api/orders/${encodeURIComponent(orderId)}/cancel-pending`
+  );
+  return response.data;
+}
+
 /**
  * Look up an order by numeric ID or its public order reference.
  */

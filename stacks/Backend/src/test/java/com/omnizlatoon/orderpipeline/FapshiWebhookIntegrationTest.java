@@ -7,6 +7,7 @@ import com.omnizlatoon.orderpipeline.dto.FapshiWebhookRequest;
 import com.omnizlatoon.orderpipeline.dto.NotificationResponse;
 import com.omnizlatoon.orderpipeline.dto.OrderItemRequest;
 import com.omnizlatoon.orderpipeline.dto.OrderResponse;
+import com.omnizlatoon.orderpipeline.dto.PendingOrdersResponse;
 import com.omnizlatoon.orderpipeline.entity.Order;
 import com.omnizlatoon.orderpipeline.service.FapshiApiClient;
 import com.omnizlatoon.orderpipeline.service.HostedPaymentService;
@@ -37,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -261,6 +263,153 @@ class FapshiWebhookIntegrationTest {
 
         assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
         verify(fapshiApiClient, never()).getPaymentStatus(any());
+    }
+
+    @Test
+    void pendingOrdersAreListedAndCheckoutLinkCanBeResumedAfterRefresh() {
+        OrderResponse pendingOrder = createPendingOrder();
+
+        ResponseEntity<PendingOrdersResponse> pendingResponse = restTemplate.getForEntity(
+                "/api/orders/pending", PendingOrdersResponse.class);
+        assertEquals(HttpStatus.OK, pendingResponse.getStatusCode());
+        assertNotNull(pendingResponse.getBody());
+        assertTrue(pendingResponse.getBody().hasPendingTransactions());
+        assertTrue(pendingResponse.getBody().orders().stream()
+                .anyMatch(order -> order.orderId().equals(pendingOrder.orderId())));
+
+        ResponseEntity<OrderResponse> resumed = restTemplate.postForEntity(
+                "/api/orders/{orderId}/resume-checkout",
+                null,
+                OrderResponse.class,
+                pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, resumed.getStatusCode());
+        assertNotNull(resumed.getBody());
+        assertEquals("https://pay.fapshi.com/checkout", resumed.getBody().paymentLink());
+        verify(hostedPaymentService, times(1)).createCheckout(any(Order.class));
+    }
+
+    @Test
+    void cancelExpiresProviderLinkBeforeMarkingOrderFailedAndIsIdempotent() {
+        OrderResponse pendingOrder = createPendingOrder();
+        String transactionId = "trans-" + pendingOrder.orderId();
+        when(fapshiApiClient.expirePayment(transactionId)).thenReturn(
+                new FapshiApiClient.TransactionStatusResponse(
+                        transactionId, "EXPIRED", 6000L, pendingOrder.orderReference()
+                )
+        );
+
+        ResponseEntity<OrderResponse> cancelled = restTemplate.postForEntity(
+                "/api/orders/{orderId}/cancel-pending", null, OrderResponse.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, cancelled.getStatusCode());
+        assertNotNull(cancelled.getBody());
+        assertEquals("FAILED", cancelled.getBody().paymentStatus());
+        assertEquals("FAILED", cancelled.getBody().orderStatus());
+
+        ResponseEntity<OrderResponse> repeated = restTemplate.postForEntity(
+                "/api/orders/{orderId}/cancel-pending", null, OrderResponse.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, repeated.getStatusCode());
+        assertEquals("FAILED", repeated.getBody().paymentStatus());
+        verify(fapshiApiClient, times(1)).expirePayment(transactionId);
+    }
+
+    @Test
+    void cancellationDoesNotMarkOrderFailedWhenProviderHasNotConfirmedExpiry() {
+        OrderResponse pendingOrder = createPendingOrder();
+        String transactionId = "trans-" + pendingOrder.orderId();
+        when(fapshiApiClient.expirePayment(transactionId)).thenReturn(
+                new FapshiApiClient.TransactionStatusResponse(
+                        transactionId, "PENDING", 6000L, pendingOrder.orderReference()
+                )
+        );
+
+        ResponseEntity<String> cancelled = restTemplate.postForEntity(
+                "/api/orders/{orderId}/cancel-pending", null, String.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.CONFLICT, cancelled.getStatusCode());
+        OrderResponse stillPending = restTemplate.getForObject(
+                "/api/orders/{orderId}", OrderResponse.class, pendingOrder.orderId());
+        assertNotNull(stillPending);
+        assertEquals("PENDING", stillPending.paymentStatus());
+    }
+
+    @Test
+    void cancellationDoesNotMarkAnAlreadyPaidOrderFailed() {
+        OrderResponse pendingOrder = createPendingOrder();
+        String transactionId = "trans-" + pendingOrder.orderId();
+        when(fapshiApiClient.expirePayment(transactionId)).thenReturn(
+                new FapshiApiClient.TransactionStatusResponse(
+                        transactionId, "SUCCESSFUL", 6000L, pendingOrder.orderReference()
+                )
+        );
+
+        ResponseEntity<OrderResponse> result = restTemplate.postForEntity(
+                "/api/orders/{orderId}/cancel-pending", null, OrderResponse.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, result.getStatusCode());
+        assertNotNull(result.getBody());
+        assertEquals("SUCCESS", result.getBody().paymentStatus());
+        assertEquals("COMPLETED", result.getBody().orderStatus());
+    }
+
+    @Test
+    void resumeRecoversUncertainProviderCreationBeforeCreatingReplacementCheckout() {
+        when(hostedPaymentService.createCheckout(any(Order.class)))
+                .thenThrow(new HostedPaymentService.PaymentInitiationUncertainException(
+                        "Provider response was lost.", new IllegalStateException("timeout"),
+                        6000L, new BigDecimal("600.00000000")))
+                .thenReturn(new HostedPaymentService.Checkout(
+                        "replacement-uncertain",
+                        "https://pay.fapshi.com/replacement",
+                        6000,
+                        new BigDecimal("600.00000000")
+                ));
+        OrderResponse pendingOrder = createPendingOrder();
+        String discoveredTransaction = "discovered-" + pendingOrder.orderId();
+        when(fapshiApiClient.getTransactionsByUser("order-" + pendingOrder.orderId())).thenReturn(List.of(
+                new FapshiApiClient.TransactionStatusResponse(
+                        discoveredTransaction, "PENDING", 6000L, pendingOrder.orderReference()
+                )
+        ));
+        when(fapshiApiClient.expirePayment(discoveredTransaction)).thenReturn(
+                new FapshiApiClient.TransactionStatusResponse(
+                        discoveredTransaction, "EXPIRED", 6000L, pendingOrder.orderReference()
+                )
+        );
+
+        ResponseEntity<OrderResponse> resumed = restTemplate.postForEntity(
+                "/api/orders/{orderId}/resume-checkout", null, OrderResponse.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, resumed.getStatusCode());
+        assertNotNull(resumed.getBody());
+        assertEquals("PENDING", resumed.getBody().paymentStatus());
+        assertEquals("https://pay.fapshi.com/replacement", resumed.getBody().paymentLink());
+        verify(fapshiApiClient).getTransactionsByUser("order-" + pendingOrder.orderId());
+        verify(fapshiApiClient).expirePayment(discoveredTransaction);
+        verify(hostedPaymentService, times(2)).createCheckout(any(Order.class));
+    }
+
+    @Test
+    void resumeExpiresAndReplacesLegacyCheckoutLinkBeforeReturningNewLink() {
+        OrderResponse pendingOrder = createPendingOrder();
+        String oldTransactionId = "trans-" + pendingOrder.orderId();
+        jdbcTemplate.update("UPDATE orders SET payment_link = NULL WHERE order_id = ?", pendingOrder.orderId());
+        when(fapshiApiClient.expirePayment(oldTransactionId)).thenReturn(
+                new FapshiApiClient.TransactionStatusResponse(
+                        oldTransactionId, "EXPIRED", 6000L, pendingOrder.orderReference()
+                )
+        );
+        when(hostedPaymentService.createCheckout(any(Order.class))).thenReturn(
+                new HostedPaymentService.Checkout(
+                        "replacement-" + pendingOrder.orderId(),
+                        "https://pay.fapshi.com/replacement",
+                        6000,
+                        new BigDecimal("600.00000000")
+                )
+        );
+
+        ResponseEntity<OrderResponse> resumed = restTemplate.postForEntity(
+                "/api/orders/{orderId}/resume-checkout", null, OrderResponse.class, pendingOrder.orderId());
+        assertEquals(HttpStatus.OK, resumed.getStatusCode());
+        assertNotNull(resumed.getBody());
+        assertEquals("https://pay.fapshi.com/replacement", resumed.getBody().paymentLink());
+        assertEquals("PENDING", resumed.getBody().paymentStatus());
     }
 
     private OrderResponse createPendingOrder() {

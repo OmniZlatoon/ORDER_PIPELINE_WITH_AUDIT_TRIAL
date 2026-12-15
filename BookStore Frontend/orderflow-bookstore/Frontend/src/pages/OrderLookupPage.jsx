@@ -1,5 +1,6 @@
 import { useSearchParams } from 'react-router-dom';
 import OrderTrackingDashboard from '../components/OrderTrackingDashboard';
+import PendingOrdersSection from '../components/PendingOrdersSection';
 
 export default function OrderLookupPage() {
   const [searchParams] = useSearchParams();
@@ -21,6 +22,7 @@ export default function OrderLookupPage() {
         </div>
       </header>
 
+      <PendingOrdersSection />
       <OrderTrackingDashboard initialOrderId={initialOrderId} />
     </div>
   );

@@ -9,6 +9,7 @@ import org.springframework.web.client.RestClient;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
 
 @Component
 public class FapshiApiClient {
@@ -60,6 +61,29 @@ public class FapshiApiClient {
             throw new IllegalStateException("Fapshi returned an incomplete transaction status");
         }
         return response;
+    }
+
+    public List<TransactionStatusResponse> getTransactionsByUser(String userId) {
+        TransactionStatusResponse[] response = restClient.get()
+                .uri("/transaction/{userId}", userId)
+                .retrieve()
+                .body(TransactionStatusResponse[].class);
+        return response == null ? List.of() : List.of(response);
+    }
+
+    public TransactionStatusResponse expirePayment(String transactionId) {
+        TransactionStatusResponse response = restClient.post()
+                .uri("/expire-pay")
+                .body(new ExpirePaymentRequest(transactionId))
+                .retrieve()
+                .body(TransactionStatusResponse.class);
+        if (response == null || response.transId() == null || response.status() == null) {
+            throw new IllegalStateException("Fapshi returned an incomplete expired transaction");
+        }
+        return response;
+    }
+
+    public record ExpirePaymentRequest(String transId) {
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

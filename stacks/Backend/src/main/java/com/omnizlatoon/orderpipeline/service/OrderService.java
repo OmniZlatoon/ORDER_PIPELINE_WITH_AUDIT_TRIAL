@@ -6,11 +6,14 @@ import com.omnizlatoon.orderpipeline.dto.CustomerRequest;
 import com.omnizlatoon.orderpipeline.dto.NotificationResponse;
 import com.omnizlatoon.orderpipeline.dto.OrderItemRequest;
 import com.omnizlatoon.orderpipeline.dto.OrderResponse;
+import com.omnizlatoon.orderpipeline.dto.PendingOrderSummary;
+import com.omnizlatoon.orderpipeline.dto.PendingOrdersResponse;
 import com.omnizlatoon.orderpipeline.entity.Book;
 import com.omnizlatoon.orderpipeline.entity.Customer;
 import com.omnizlatoon.orderpipeline.entity.Order;
 import com.omnizlatoon.orderpipeline.entity.OrderItem;
 import com.omnizlatoon.orderpipeline.entity.OrderStatus;
+import com.omnizlatoon.orderpipeline.entity.PaymentStatus;
 import com.omnizlatoon.orderpipeline.repository.AuditLogRepository;
 import com.omnizlatoon.orderpipeline.repository.BookRepository;
 import com.omnizlatoon.orderpipeline.repository.CustomerRepository;
@@ -19,6 +22,8 @@ import com.omnizlatoon.orderpipeline.repository.OrderRepository;
 import com.omnizlatoon.orderpipeline.pattern.template.BookstoreOrderProcessor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
 
 import java.time.Year;
 import java.util.List;
@@ -88,7 +93,21 @@ public class OrderService {
         } catch (OrderProcessingException exception) {
             order.setOrderStatus(OrderStatus.FAILED);
         }
-        return OrderResponse.from(order);
+        return OrderResponse.from(order, true);
+    }
+
+    @Transactional(readOnly = true)
+    public PendingOrdersResponse getPendingOrders(int page, int size) {
+        Page<Order> pending = orderRepository.findByPaymentStatusOrderByCreatedAtAscIdAsc(
+                PaymentStatus.PENDING,
+                PageRequest.of(page, size)
+        );
+        return new PendingOrdersResponse(
+                pending.getContent().stream().map(PendingOrderSummary::from).toList(),
+                pending.getNumber(),
+                pending.hasNext(),
+                pending.getTotalElements() > 0
+        );
     }
 
     @Transactional(readOnly = true)

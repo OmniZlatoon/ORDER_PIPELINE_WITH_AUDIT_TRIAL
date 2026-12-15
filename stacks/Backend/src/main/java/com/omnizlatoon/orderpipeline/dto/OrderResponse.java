@@ -22,6 +22,10 @@ public record OrderResponse(
         List<OrderItemResponse> items
 ) {
     public static OrderResponse from(Order order) {
+        return from(order, false);
+    }
+
+    public static OrderResponse from(Order order, boolean includePaymentLink) {
         return new OrderResponse(
                 order.getId(),
                 order.getOrderReference(),
@@ -31,7 +35,7 @@ public record OrderResponse(
                 order.getTotalAmount(),
                 order.getCreatedAt(),
                 order.getCompletedAt(),
-                order.getPaymentLink(),
+                includePaymentLink ? order.getPaymentLink() : null,
                 order.getPaymentAmountXaf(),
                 order.getExchangeRateUsdXaf(),
                 order.getPaymentAuditMessage(),

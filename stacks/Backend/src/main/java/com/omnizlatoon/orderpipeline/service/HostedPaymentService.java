@@ -48,16 +48,33 @@ public class HostedPaymentService {
             }
 
             String redirectUrl = frontendBaseUrl + "/?orderId=" + order.getId();
-            FapshiApiClient.InitiatePayResponse response = fapshiApiClient.initiatePay(
-                    new FapshiApiClient.InitiatePayRequest(
-                            amountXaf,
-                            null,
-                            redirectUrl,
-                            "order-" + order.getId(),
-                            order.getOrderReference(),
-                            "Order " + order.getOrderReference()
-                    )
-            );
+            FapshiApiClient.InitiatePayResponse response;
+            try {
+                response = fapshiApiClient.initiatePay(
+                        new FapshiApiClient.InitiatePayRequest(
+                                amountXaf,
+                                null,
+                                redirectUrl,
+                                "order-" + order.getId(),
+                                order.getOrderReference(),
+                                "Order " + order.getOrderReference()
+                        )
+                );
+            } catch (RestClientResponseException exception) {
+                logger.warn("Fapshi checkout initialization returned HTTP {}", exception.getStatusCode().value());
+                if (exception.getStatusCode().is4xxClientError()) {
+                    throw new PaymentSetupException(
+                            "Fapshi rejected the checkout request. Please check the order and try again.", exception);
+                }
+                throw new PaymentInitiationUncertainException(
+                        "Fapshi did not confirm checkout creation. Please do not retry until the transaction is reconciled.",
+                        exception, amountXaf, rate.usdToXaf());
+            } catch (RestClientException | IllegalStateException exception) {
+                logger.warn("Fapshi checkout initialization failed: {}", exception.getClass().getSimpleName());
+                throw new PaymentInitiationUncertainException(
+                        "Fapshi did not confirm checkout creation. Please do not retry until the transaction is reconciled.",
+                        exception, amountXaf, rate.usdToXaf());
+            }
             validateCheckoutLink(response.link());
             return new Checkout(
                     response.transId(),
@@ -68,20 +85,6 @@ public class HostedPaymentService {
         } catch (ExchangeRateService.ExchangeRateUnavailableException exception) {
             throw new PaymentSetupException(
                     "The live USD/XAF exchange rate is unavailable. No payment was initiated.", exception);
-        } catch (RestClientResponseException exception) {
-            logger.warn("Fapshi checkout initialization returned HTTP {}", exception.getStatusCode().value());
-            if (exception.getStatusCode().is4xxClientError()) {
-                throw new PaymentSetupException(
-                        "Fapshi rejected the checkout request. Please check the order and try again.", exception);
-            }
-            throw new PaymentInitiationUncertainException(
-                    "Fapshi did not confirm checkout creation. Please do not retry until the transaction is reconciled.",
-                    exception);
-        } catch (RestClientException | IllegalStateException exception) {
-            logger.warn("Fapshi checkout initialization failed: {}", exception.getClass().getSimpleName());
-            throw new PaymentInitiationUncertainException(
-                    "Fapshi did not confirm checkout creation. Please do not retry until the transaction is reconciled.",
-                    exception);
         }
     }
 
@@ -118,8 +121,30 @@ public class HostedPaymentService {
     }
 
     public static class PaymentInitiationUncertainException extends RuntimeException {
+        private final Long amountXaf;
+        private final BigDecimal exchangeRate;
+
         public PaymentInitiationUncertainException(String message, Throwable cause) {
+            this(message, cause, null, null);
+        }
+
+        public PaymentInitiationUncertainException(
+                String message,
+                Throwable cause,
+                Long amountXaf,
+                BigDecimal exchangeRate
+        ) {
             super(message, cause);
+            this.amountXaf = amountXaf;
+            this.exchangeRate = exchangeRate;
+        }
+
+        public Long amountXaf() {
+            return amountXaf;
+        }
+
+        public BigDecimal exchangeRate() {
+            return exchangeRate;
         }
     }
 }

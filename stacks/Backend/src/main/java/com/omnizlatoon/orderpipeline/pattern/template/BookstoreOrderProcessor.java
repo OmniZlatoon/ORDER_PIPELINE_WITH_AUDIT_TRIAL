@@ -99,6 +99,10 @@ public class BookstoreOrderProcessor extends OrderProcessingTemplate {
             order.setPaymentStatus(PaymentStatus.PENDING);
             order.setPaymentAuditMessage("Fapshi checkout created; awaiting payment confirmation.");
         } catch (HostedPaymentService.PaymentInitiationUncertainException exception) {
+            if (exception.amountXaf() != null) {
+                order.setPaymentAmountXaf(exception.amountXaf());
+                order.setExchangeRateUsdXaf(exception.exchangeRate());
+            }
             order.setPaymentStatus(PaymentStatus.PENDING);
             order.setPaymentAuditMessage(exception.getMessage());
         } catch (HostedPaymentService.PaymentSetupException exception) {
